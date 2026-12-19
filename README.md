@@ -8,6 +8,12 @@ snippets from.
 
 ## Sketches
 
+### `MiniBot_Teleop/`
+
+Current gamepad sketch for manual matches. Open `MiniBot_Teleop.ino` with the Bluepad32 ESP32 Dev Module board, select the robot USB port and upload. This version uses Bluepad32 4.1.0, ESP32Servo 3.0.7 and FastLED 3.9.20. The older competition sketch is preserved below.
+
+For Bluetooth Auto, use the [Auto branch](https://github.com/Eben-Siyabalapitiya/2026-Competition-Robot-Codes/tree/robohax-2026-auto).
+
 ### `MiniBot_Competition1/`
 
 The competition firmware. This is what goes on the robot for a match.

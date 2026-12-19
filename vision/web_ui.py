@@ -552,7 +552,12 @@ def manual():
             elif token not in retired:
                 retired.append(token)
             return jsonify({"ok": True})
-        directions = {"forward": (22, 0), "backward": (-22, 0), "left": (0, 20), "right": (0, -20)}
+        # Keep the outside wheel at the same power as straight driving.
+        directions = {
+            "forward": (22, 0), "backward": (-22, 0), "left": (0, 20), "right": (0, -20),
+            "forward-left": (15, 7), "forward-right": (15, -7),
+            "backward-left": (-15, 7), "backward-right": (-15, -7),
+        }
         if direction not in directions:
             return jsonify({"message": "Invalid direction"}), 400
         try:
@@ -761,8 +766,6 @@ def main():
     args = ap.parse_args()
 
     ctl = Controller(args.camera, args.port, args.tag_id, args.family, args.width, args.height, args.exposure, args.tag_mm)
-    from startup_services import start as start_services
-    start_services()
     print(f"\n  open http://localhost:{args.http_port}\n")
     app.run(host="127.0.0.1", port=args.http_port, threaded=True)
 

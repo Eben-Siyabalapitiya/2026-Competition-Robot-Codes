@@ -288,12 +288,10 @@ int travelDirection = 0;
 unsigned long turnStartedMs = 0;
 
 unsigned long holdStartMs  = 0;
-unsigned long matchStartMs = 0;
-bool          matchRunning = false;
+unsigned long enabledSinceMs = 0;
 
 const unsigned long POSE_TIMEOUT_MS = 300;
 const unsigned long LINK_TIMEOUT_MS = 900;
-const unsigned long MATCH_LIMIT_MS  = 90000;
 const unsigned long CAPTURE_HOLD_MS = 3000;
 
 const float ARRIVE_TOL_MM     = 80.0f;
@@ -445,7 +443,6 @@ void Disable(const char *why) {
   followingPath = false;
   legTurning = false;
   pauseUntil = 0;
-  matchRunning = false;
   state = ST_DISABLED;
 }
 
@@ -557,9 +554,8 @@ void HandleCommand(const LinkPacket &p) {
     case CMD_ENABLE:
       if (state == ST_DISABLED) {
         lastReason = "enabled";
-        Serial.println("ENABLE - match clock running");
-        matchStartMs = millis();
-        matchRunning = true;
+        Serial.println("ENABLE");
+        enabledSinceMs = millis();
         EnterState(ST_IDLE);
       }
       break;
@@ -742,8 +738,6 @@ void loop() {
   if (state != ST_DISABLED) {
     if (now - lastPacketMs > LINK_TIMEOUT_MS) {
       Disable("link lost");
-    } else if (matchRunning && (now - matchStartMs > MATCH_LIMIT_MS)) {
-      Disable("match time expired");
     }
   }
 
@@ -915,11 +909,11 @@ void loop() {
     uint8_t driveAttached = 0;
     for (int i = 1; i <= 6; i++) if (MotorOutput[i].attached()) driveAttached |= (1 << (i - 1));
     float headingError = state == ST_DRIVE ? NormalizeDeg(BearingTo(goal.x_mm, goal.y_mm) - pose.heading_deg) : 0.0f;
-    RobotBT.printf("{\"state\":%d,\"pose_fresh\":%s,\"battery\":%.2f,\"seq\":%u,\"remaining_ms\":%lu,"
+    RobotBT.printf("{\"state\":%d,\"pose_fresh\":%s,\"battery\":%.2f,\"seq\":%u,\"remaining_ms\":null,\"enabled_ms\":%lu,"
       "\"firmware\":\"bt-nav-8-manual\",\"lights\":true,\"light_patterns\":true,\"manual\":%s,\"forward\":%.1f,\"turn\":%.1f,\"left_us\":%d,\"right_us\":%d,"
       "\"last_cmd\":%u,\"commands\":%lu,\"path_count\":%u,\"turning\":%s,\"heading_error\":%.1f,\"attached\":%u,\"reason\":\"%s\"}\n",
       (int)state, poseFresh ? "true" : "false", battVoltage, lastSeq,
-      matchRunning ? (unsigned long)(MATCH_LIMIT_MS - min(now - matchStartMs, MATCH_LIMIT_MS)) : 0UL,
+      state == ST_DISABLED ? 0UL : millis() - enabledSinceMs,
       manualActive ? "true" : "false", requestedForward, requestedTurn, MotorOutput[4].readMicroseconds(), MotorOutput[1].readMicroseconds(),
       lastCommand, (unsigned long)commandCount, pathCount, legTurning ? "true" : "false", headingError, driveAttached, lastReason);
 

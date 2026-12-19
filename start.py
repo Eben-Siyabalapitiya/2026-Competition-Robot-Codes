@@ -32,8 +32,6 @@ def main():
         print(f'MiniBot is already running: {url}', flush=True)
         if not no_browser: webbrowser.open(url)
         return
-    if '--port' not in args:
-        args += ['--port', 'COM7']
     sys.argv=[str(ROOT / 'vision' / 'web_ui.py'), *args]
     if not no_browser and '--help' not in args and '-h' not in args:
         def open_when_ready():
@@ -43,7 +41,7 @@ def main():
                     return
                 time.sleep(.25)
         threading.Thread(target=open_when_ready, daemon=True).start()
-    print('Starting camera, Bluetooth, ABR and Gemini. No installation is needed.', flush=True)
+    print('Starting camera, Bluetooth and Gemini. Choose the outgoing Bluetooth port on the page.', flush=True)
     print('Robot starts disabled. Ctrl+C stops the panel.', flush=True)
     try:
         from web_ui import main as run_panel

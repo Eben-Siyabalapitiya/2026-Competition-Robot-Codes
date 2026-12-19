@@ -1,12 +1,11 @@
-// Browser microphone -> local ABR in WSL. No cloud speech service.
 (() => {
   const card = document.createElement('section');
   card.style.cssText = 'margin:20px;padding:20px;border:1px solid #39404b;border-radius:14px;background:#15181d';
-  card.innerHTML = `<h3>VOICE · ABR</h3><button id="voice-toggle">Voice OFF</button>
+  card.innerHTML = `<h3>Gemini voice</h3><button id="voice-toggle">Voice OFF</button>
     <button id="voice-stop">STOP</button><span id="voice-status">Microphone off</span>
-    <label><input id="gemini-on" type="checkbox" checked> Gemini understanding</label>
-    <label><input id="reply-on" type="checkbox" checked> ABR spoken replies</label>
-    <p>With Gemini on, your message text is sent to Google. Audio stays on this laptop.</p>
+    <label><input id="reply-on" type="checkbox"> Gemini spoken replies</label>
+    <p>Typed commands go to Google Gemini. Turning on voice sends microphone clips to Google for transcription. Camera images stay on the laptop.</p>
+    <p>Use STOP for an immediate stop. Spoken commands depend on the network.</p>
     <p id="runtime-status" role="status">Checking speech services…</p>
     <div id="voice-examples" style="display:flex;flex-wrap:wrap;gap:6px;margin:12px 0"></div>
     <p>Say or type a command. Examples fill the box; press Send to run.</p>
@@ -42,7 +41,7 @@
       </ul>
       <p>Replace the time with <strong>0.5, 1, 2, 3, 4 or 5 seconds</strong>.</p>
       <p>You can say “half a second” or “three seconds” too.</p>
-      <p>Always include a time for predictable movement. Without a time, Gemini uses a short 0.5-second movement; basic mode uses 1 second.</p>
+      <p>Always include a time for predictable movement. Without a time, Gemini uses a short 0.5-second movement.</p>
       <p>Say one command, then pause. Check the chat shows the words you intended.</p>
       <p>Up to 6 steps per sequence. Repeat 2 or 3 times, with at most 12 steps and 10 seconds of movement overall. Lights return to status colors after 15 seconds.</p>
     </aside></div>`;
@@ -53,8 +52,9 @@
       const response=await fetch('/api/startup');
       if (!response.ok) throw new Error();
       const data=await response.json();
-      $('runtime-status').textContent=`ABR: ${data.abr} · Gemini: ${data.gemini}`;
-      if (data.abr==='ready') clearInterval(runtimeTimer);
+      $('runtime-status').textContent = 'Gemini · ' + data.gemini;
+      $('voice-toggle').disabled = !data.configured && !on;
+      if (data.configured) clearInterval(runtimeTimer);
     } catch (_) { $('runtime-status').textContent='Speech service status unavailable'; }
   }
   const runtimeTimer=setInterval(runtimeStatus,2000);
@@ -84,7 +84,7 @@
     try {
       const response = await fetch('/api/voice/speak', {method:'POST', signal:abort.signal, headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
       if (serial!==speechSerial) return;
-      if (!response.ok) { log('ABR','Spoken reply unavailable; see text above.'); return; }
+      if (!response.ok) { log('Gemini','Spoken reply unavailable; see text above.'); return; }
       const blob = await response.blob();
       if (epoch !== generation || plan !== planEpoch || serial!==speechSerial) return;
       talking=true; resetAudio();
@@ -96,10 +96,10 @@
           const finish = () => { clearTimeout(timer); audio.pause(); if(speaker===audio) speaker=null; finishSpeech=null; resolve(); };
           finishSpeech=finish; audio.onended=finish; audio.onerror=finish;
           timer=setTimeout(finish,30000);
-          audio.play().catch(() => { log('ABR','Browser blocked playback. Text replies still work.'); finish(); });
+          audio.play().catch(() => { log('Gemini','Browser blocked playback. Text replies still work.'); finish(); });
         });
       } finally { URL.revokeObjectURL(url); }
-    } catch (_) { if(serial===speechSerial && !abort.signal.aborted) log('ABR','Spoken reply connection failed.'); }
+    } catch (_) { if(serial===speechSerial && !abort.signal.aborted) log('Gemini','Spoken reply connection failed.'); }
     finally { clearTimeout(timeout); if(serial===speechSerial) { speechAbort=null; talking=false; resetAudio(); } }
   }
   function log(who, text) {
@@ -118,23 +118,21 @@
   async function execute(text, epoch) {
     log('You', text || '(no speech detected)');
     if (/^(?:(?:robot|please)\s+)*(?:stop|stop moving|disable|emergency stop)[.!?]*$/i.test(text.trim())) {
-      planEpoch++; cancelSpeech(); await halt(true); return;
+      disable(); return;
     }
     if (!text.trim()) return;
     if (planning) { log('Robot','Another request is active. Say Stop to cancel.'); return; }
     planning=true; const plan=++planEpoch;
     try {
-      const ai=$('gemini-on').checked;
-      status(ai ? 'Gemini thinking…' : 'Reading command…');
-      const parsed = await post(ai ? '/api/voice/plan' : '/api/voice/parse', {text});
-      if (epoch!==generation || plan!==planEpoch) return;
+      status('Gemini thinking…');
+      const parsed = await post('/api/voice/plan', {text});
+      if (epoch!==generation || plan!==planEpoch || document.hidden) return;
       if (!parsed?.success) { log('Robot',parsed?.message || 'No plan returned'); return; }
-      const actions=ai ? parsed.actions : [{kind:parsed.command.direction==='stop'?'stop':'move',...parsed.command}];
+      const {actions, reply} = parsed;
+      if (actions.length===1 && actions[0].kind==='stop') { disable(); return; }
       if (actions.some(a=>a.kind!=='stop') && !enabled) { log('Robot','Blocked: Enable the robot first.'); return; }
       if (actions.length && (manualToken || drawMode || zeroPicking)) { log('Robot','Finish manual driving, drawing or heading setup first.'); return; }
-      const reply=ai ? parsed.reply : `Requested ${parsed.command.direction} for ${parsed.command.seconds} seconds.`;
-      log(ai?'Gemini':'Robot',reply);
-      if (actions.length===1 && actions[0].kind==='stop') { planEpoch++; cancelSpeech(); await halt(true); return; }
+      log('Gemini', reply);
       // Speech synthesis and playback must never delay motor commands.
       void spokenReply(reply,epoch,plan);
       for (const [index, step] of actions.entries()) {
@@ -194,14 +192,15 @@
     return buffer;
   }
   async function recognize(parts, rate, epoch) {
-    recognizing=true; status('ABR recognizing…');
+    const pendingPlan = planEpoch;
+    recognizing=true; status('Gemini recognizing…');
     try {
       const response=await fetch('/api/voice/transcribe', {method:'POST',headers:{'Content-Type':'audio/wav'},body:wav(parts,rate)});
       const data=await response.json();
-      if (!on || epoch!==generation) return;
-      if (!response.ok) log('ABR',data.message || 'Recognition failed');
+      if (!on || epoch!==generation || pendingPlan!==planEpoch || document.hidden) return;
+      if (!response.ok) log('Gemini',data.message || 'Recognition failed');
       else { recognizing=false; await execute(data.text, epoch); }
-    } catch (_) { if (epoch===generation) log('ABR','Connection failed'); }
+    } catch (_) { if (epoch===generation) log('Gemini','Connection failed'); }
     finally { recognizing=false; if(on) status('Listening'); }
   }
   function resetAudio() { chunks=[]; samples=0; silence=0; speaking=false; }
@@ -214,6 +213,7 @@
   }
   $('voice-toggle').onclick=async()=> {
     if(on) { await off(); return; }
+    if (!confirm('Send microphone clips to Google Gemini while voice is on? Recognized commands can move the enabled robot.')) return;
     try {
       stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
       context=new AudioContext(); await context.resume(); source=context.createMediaStreamSource(stream);
@@ -228,14 +228,15 @@
         if(loud) { speaking=true; silence=0; }
         if(!speaking) return;
         chunks.push(new Float32Array(data)); samples+=data.length;
-        if(!loud) silence+=data.length;
-        if(silence>context.sampleRate*.65 || samples>context.sampleRate*6) {
+        silence = loud ? 0 : silence + data.length;
+        if(samples>context.sampleRate*6) { resetAudio(); off(); log("Gemini","Long recording discarded. Turn voice on and use a shorter command."); return; }
+        if(silence>context.sampleRate*.65) {
           const parts=chunks; resetAudio(); recognize(parts,context.sampleRate,epoch);
         }
       };
     } catch(e) { await off(); log('Microphone', e.name==='NotAllowedError' ? 'Allow microphone access in the browser, then press Voice ON again. Typed commands still work.' : e.message); }
   };
-  $('voice-stop').onclick=()=> { generation++; resetAudio(); off(); post('/api/disable'); log('Robot','Disable requested'); };
+  $('voice-stop').onclick=()=> { disable(); off(); log('Robot','Disable requested'); };
   $('voice-form').onsubmit=async e=> { e.preventDefault(); const text=$('voice-text').value.trim(); $('voice-text').value=''; if(text) await execute(text,generation); };
   window.addEventListener('voice-cancel',()=> { planEpoch++; cancelSpeech(); halt(); });
   document.addEventListener('click',event=> {
@@ -243,8 +244,8 @@
       planEpoch++; cancelSpeech(); halt();
     }
   },true);
-  $('gemini-on').onchange=()=> { planEpoch++; cancelSpeech(); halt(); };
-  window.addEventListener('blur',()=> { if(on || action) off(); });
+  $('reply-on').onchange=()=> { if (!$('reply-on').checked) cancelSpeech(); };
+  window.addEventListener('blur',()=> { if(on || action || planning) off(); });
   window.addEventListener('pagehide',()=> { generation++; on=false; if(action) halt(); stream?.getTracks().forEach(t=>t.stop()); });
-  document.addEventListener('visibilitychange',()=> { if(document.hidden && (on || action)) off(); });
+  document.addEventListener('visibilitychange',()=> { if(document.hidden && (on || action || planning)) off(); });
 })();

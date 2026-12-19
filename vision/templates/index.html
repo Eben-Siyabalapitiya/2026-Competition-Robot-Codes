@@ -91,7 +91,7 @@
     letter-spacing: .5px;
   }
   .timer.run { color: var(--green); }
-  .timer.end { color: var(--red); }
+
 
   .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 14px; }
   @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
@@ -160,7 +160,7 @@
       <div class="view"><img id="cam" src="/frame.jpg" width="640" height="480" alt="field view"><canvas id="overlay"></canvas><span id="preview-status" style="position:absolute;left:8px;top:8px;padding:6px;background:#111b;color:#ddd;line-height:1.3;pointer-events:none">Camera loading…</span></div>
       <div class="view mapview"><canvas id="map"></canvas></div>
     </div>
-    <div class="timer" id="timer">90.0</div>
+    <div class="timer" id="timer" title="Time enabled">0:00</div>
     <div class="hud">
       <span>X <b id="px">—</b></span><span class="sep">|</span>
       <span>Y <b id="py">—</b></span><span class="sep">|</span>
@@ -200,16 +200,17 @@
       </div>
     </div>
     <div class="card">
-      <h2>Manual · hold</h2>
+      <h2>Manual · hold to drive</h2>
       <div class="stack">
         <button class="primary" onclick="enable()">Enable</button>
         <div id="manual-pad" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
-          <button data-direction="forward" aria-label="Hold forward" style="grid-column:2">↑</button>
-          <button data-direction="left" aria-label="Hold turn left" style="grid-column:1">↶</button>
-          <button class="danger" onclick="disable()" aria-label="Stop and disable">STOP</button>
-          <button data-direction="right" aria-label="Hold turn right">↷</button>
-          <button data-direction="backward" aria-label="Hold backward" style="grid-column:2">↓</button>
+          <button data-direction="forward" aria-label="Hold forward" style="grid-column:2" aria-keyshortcuts="W">↑ W</button>
+          <button data-direction="left" aria-label="Hold turn left" style="grid-column:1" aria-keyshortcuts="A">↶ A</button>
+          <button class="danger" onclick="disable()" aria-label="Stop and disable" aria-keyshortcuts="Space">STOP</button>
+          <button data-direction="right" aria-label="Hold turn right" aria-keyshortcuts="D">↷ D</button>
+          <button data-direction="backward" aria-label="Hold backward" style="grid-column:2" aria-keyshortcuts="S">↓ S</button>
         </div>
+        <p class="hint">Release to stop driving. Space or STOP disables the robot.</p>
       </div>
     </div>
   </div>
@@ -310,10 +311,21 @@ let frameSize = null;
 let manualToken = null;
 let manualTimer = null;
 let manualPointer = null;
+const driveKeys = new Map([['w','forward'], ['s','backward'], ['a','left'], ['d','right']]);
+const held = new Set();
+let manualDirection = null;
+function beginHold() {
+  window.dispatchEvent(new Event('voice-cancel'));
+  zeroPicking = false;
+  setDrawMode(false);
+  manualToken = crypto.randomUUID();
+}
 async function stopManual() {
   const token = manualToken;
   manualToken = null;
   manualPointer = null;
+  manualDirection = null;
+  held.clear();
   clearTimeout(manualTimer);
   document.querySelectorAll('#manual-pad [data-direction]').forEach(button => button.classList.remove('primary'));
   if (!token) return;
@@ -322,12 +334,12 @@ async function stopManual() {
       body:JSON.stringify({token, direction:'stop', sent_ms:Date.now()}), keepalive:true});
   } catch (_) {}
 }
-async function pumpManual(token, direction) {
+async function pumpManual(token) {
   if (manualToken !== token) return;
-  const result = await post('/api/manual', {token, direction, sent_ms:Date.now()});
+  const result = await post('/api/manual', {token, direction:manualDirection, sent_ms:Date.now()});
   if (manualToken !== token) return;
   if (!result || !result.success) { stopManual(); return; }
-  manualTimer = setTimeout(() => pumpManual(token, direction), 60);
+  manualTimer = setTimeout(() => pumpManual(token), 60);
 }
 for (const button of document.querySelectorAll('#manual-pad [data-direction]')) {
   button.style.touchAction = 'none';
@@ -336,14 +348,12 @@ for (const button of document.querySelectorAll('#manual-pad [data-direction]')) 
     event.preventDefault();
     if (!enabled) { say('Enable first.'); return; }
     if (manualToken) return;
-    window.dispatchEvent(new Event('voice-cancel'));
-    zeroPicking = false;
-    setDrawMode(false);
-    manualToken = crypto.randomUUID();
+    beginHold();
+    manualDirection = button.dataset.direction;
     manualPointer = event.pointerId;
     button.setPointerCapture(event.pointerId);
     button.classList.add('primary');
-    pumpManual(manualToken, button.dataset.direction);
+    pumpManual(manualToken);
   });
   for (const kind of ['pointerup','pointercancel','lostpointercapture']) {
     button.addEventListener(kind, event => {
@@ -754,18 +764,49 @@ function drawMap() {
 window.addEventListener('resize', fitMap);
 setTimeout(fitMap, 50);
 
-document.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT') return;
+function updateDriveKeys() {
+  if (!held.size) { stopManual(); return; }
+  const first = !manualToken;
+  if (first) beginHold();
+  // Use one stream of requests so direction changes cannot arrive out of order.
+  manualDirection = [...driveKeys.values()].filter(dir => held.has(dir)).join('-');
+  for (const button of document.querySelectorAll('#manual-pad [data-direction]')) {
+    button.classList.toggle('primary', held.has(button.dataset.direction));
+  }
+  if (first) pumpManual(manualToken);
+}
+const editing = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+document.addEventListener('keydown', e => {
+  if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.target.closest(editing)) return;
   const k = e.key.toLowerCase();
-  if (e.repeat || e.target.closest('button, select, textarea')) return;
-  if (e.code === 'Space') { e.preventDefault(); disable(); }
-  else if (k === 'd') disable();
-  else if (k === 'c') cancelGoal();
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (!e.repeat) disable();
+    return;
+  }
+  if (e.repeat) return;
+  if (driveKeys.has(k)) {
+    e.preventDefault();
+    if (!enabled || document.hidden || manualPointer !== null) return;
+    const dir = driveKeys.get(k);
+    const opposite = {forward:'backward', backward:'forward', left:'right', right:'left'};
+    if (held.has(opposite[dir])) { stopManual(); return; }
+    held.add(dir);
+    updateDriveKeys();
+    return;
+  }
+  if (e.key === 'Escape') { stopManual(); setDrawMode(false); return; }
+  if (manualToken || e.target.closest('button')) return;
+  if (k === 'c') cancelGoal();
   else if (k === 'p') toggleDraw();
   else if (k === 'r') runPath();
-
-  else if (e.key === 'Escape') setDrawMode(false);
   else if (k === 'z') zeroTag();
+});
+window.addEventListener('keyup', e => {
+  if (held.delete(driveKeys.get(e.key.toLowerCase()))) updateDriveKeys();
+});
+document.addEventListener('focusin', e => {
+  if (held.size && e.target.closest(editing)) stopManual();
 });
 
 function setDot(id, cls, label, text) {
@@ -775,11 +816,9 @@ function setDot(id, cls, label, text) {
 
 function tick() {
   const el = document.getElementById('timer');
-  if (!startedAt) { el.textContent = '90.0'; el.className = 'timer'; return; }
-  const left = Math.max(0, 90 - (Date.now() - startedAt) / 1000);
-  el.textContent = left.toFixed(1);
-  el.className = 'timer ' + (left <= 15 ? 'end' : 'run');
-  if (left === 0 && enabled) { enabled = false; startedAt = null; }
+  const seconds = startedAt === null ? 0 : Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+  el.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  el.className = enabled ? 'timer run' : 'timer';
 }
 setInterval(tick, 100);
 
@@ -788,6 +827,10 @@ setInterval(async () => {
   try {
     s = await (await fetch('/api/state')).json();
   } catch (e) {
+    enabled = false;
+    startedAt = null;
+    if (manualToken) stopManual();
+    setDot('d-en', 'err', 't-en', 'unknown');
     setDot('d-link', 'err', 't-link', 'server down');
     return;
   }
@@ -838,8 +881,9 @@ setInterval(async () => {
   enabled = s.enabled;
   if (!enabled && manualToken) stopManual();
   document.querySelectorAll('#manual-pad [data-direction]').forEach(button => button.disabled = !enabled);
-  if (s.enabled) startedAt = Date.now() - (90000 - s.remaining_ms);
-  if (!s.enabled) startedAt = null;
+  if (!enabled) startedAt = null;
+  else if (Number.isFinite(robot.enabled_ms)) startedAt = Date.now() - robot.enabled_ms;
+  else if (startedAt === null) startedAt = Date.now();
   setDot('d-en', s.enabled ? 'ok' : 'err', 't-en', s.enabled ? 'ENABLED' : 'disabled');
   document.getElementById('pgoal').textContent =
     s.goal ? (s.goal_label || `${s.goal[0].toFixed(0)},${s.goal[1].toFixed(0)}`) : 'none';

@@ -1,4 +1,12 @@
-# Running it
+# Bluetooth Auto
+
+Run `python auto_panel.py` with the dependencies in `vision/requirements.txt` installed. See [Bluetooth setup](BLUETOOTH_TESTING.md) and [Gemini voice](GEMINI_VOICE.md). The default USB camera index is 1. Choose the outgoing Bluetooth port in the control panel.
+
+Click Enable and hold W, A, S or D to drive. Release the keys to stop. Click STOP or press Space outside text fields to disable. The timer counts up. Losing the Bluetooth link disables the robot.
+
+## Older ESP-NOW setup
+
+
 
 Everything lives in `C:\Users\budhu\MiniBot\`.
 
@@ -48,7 +56,7 @@ only - it cannot command the robot. All input happens on the camera.
 
 1. **Calibrate.** Stand the robot on each of 4 known field points, press Capture
    each time. The status pill goes green at 4/4. Nothing works before this.
-2. **Enable** (space). The 90 s match clock starts.
+2. **Enable** using the button.
 3. **Draw a path** (P). Click the dot on the AprilTag, move to stretch the line,
    click to place a point. Keep clicking to chain turns. Z undoes a point,
    Esc leaves draw mode.
@@ -56,7 +64,7 @@ only - it cannot command the robot. All input happens on the camera.
 5. Or skip the path: click anywhere on the camera to drive there, or press 1-6
    for a platform.
 
-C cancels the current goal, D disables.
+C cancels the current goal, Space disables outside text fields.
 
 ## Flashing the two boards
 
